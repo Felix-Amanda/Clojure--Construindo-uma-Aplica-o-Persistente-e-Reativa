@@ -1,22 +1,51 @@
 (ns todo.backend.db
-  "Este namespace gerencia os dados dos 'todos' em memória.")
+  (:require
+   [next.jdbc :as jdbc]
+   [next.jdbc.sql :as sql]))
 
-(def todos-db (atom {}))
-(def next-id (atom 1))
+;; -------------------------
+;; Configuração do banco
+;; -------------------------
+(def db-spec
+  {:dbtype "sqlite"
+   :dbname "prod.db"})
 
-(defn get-all-todos
-  "Retorna uma lista com todos os 'todos' no banco."
-  []
-  (vec (vals @todos-db)))
+(def datasource
+  (jdbc/get-datasource db-spec))
 
-(defn create-todo
-  "Cria um novo 'todo', salva no banco e o retorna."
-  [todo-data]
-  (let [id @next-id
-        new-todo (assoc todo-data
-                        :id id
-                        :completed false
-                        :created-at (str (java.time.Instant/now)))]
-    (swap! todos-db assoc id new-todo)
-    (swap! next-id inc)
-    new-todo))
+;; -------------------------
+;; Inicialização do banco
+;; -------------------------
+(defn initialize-database! []
+  (jdbc/execute!
+   datasource
+   ["CREATE TABLE IF NOT EXISTS todos (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      title TEXT NOT NULL,
+      description TEXT,
+      completed INTEGER DEFAULT 0,
+      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    )"])
+  (println "Banco SQLite inicializado (prod.db)."))
+
+;; -------------------------
+;; Operações
+;; -------------------------
+(defn get-all-todos []
+  (sql/query datasource ["SELECT * FROM todos"]))
+
+(defn create-todo [{:keys [title description]}]
+  (sql/insert!
+   datasource
+   :todos
+   {:title title
+    :description description
+    :completed 0}))
+
+(defn toggle-todo! [id]
+  (jdbc/execute!
+   datasource
+   ["UPDATE todos
+     SET completed = CASE completed WHEN 0 THEN 1 ELSE 0 END
+     WHERE id = ?"
+    id]))
