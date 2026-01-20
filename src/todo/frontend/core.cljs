@@ -1,12 +1,50 @@
 (ns todo.frontend.core
   (:require [reagent.core :as r]
             [reagent.dom.client :as rdom]
-            [clojure.string :as str]))
+            [clojure.string :as str]
+            [cljs.core.async :refer [go]]
+            [cljs.core.async.interop :refer-macros [<p!]]))
 
 ;; --- 1. Adicione este "Cérebro" Reativo ---
 (defonce app-state (r/atom {:next-id 1
                             :input-text ""
                             :todos []}))
+
+(def api-url "http://localhost:3000/api")
+
+(defn fetch-json [url options]
+  (-> (js/fetch url (clj->js options))
+      (.then (fn [response]
+               (when-not (.-ok response)
+                 (throw (js/Error. (str "HTTP error: " (.-status response)))))
+               (.json response)))
+      ;; A CORREÇÃO ESTÁ AQUI:
+      (.then #(js->clj % :keywordize-keys true))))
+
+;; Busca todos os "todos" da API
+(defn get-todos []
+  (swap! app-state assoc :loading true :error nil)
+  (go
+    (try
+      (let [response (<p! (fetch-json (str api-url "/todos") {:method "GET"}))]
+        (swap! app-state assoc :todos (:todos response) :loading false))
+      (catch js/Error e
+        (swap! app-state assoc :error (.-message e) :loading false)))))
+
+(defn create-todo [todo-data]
+  (swap! app-state assoc :loading true :error nil)
+  (go
+    (try
+      (<p! (fetch-json (str api-url "/todos")
+                       {:method "POST"
+                        :headers {"Content-Type" "application/json"}
+                        ;; Converte o mapa Clojure em uma string JSON
+                        :body (js/JSON.stringify (clj->js todo-data))}))
+
+      ;; Se o POST funcionou, recarregamos a lista
+      (get-todos)
+      (catch js/Error e
+        (swap! app-state assoc :error (.-message e) :loading false)))))
 
 ;; --- 2. Adicione esta Lógica de Negócios (Local) ---
 (defn adicionar-todo-local []
@@ -29,15 +67,14 @@
    [:input
     {:type "text"
      :placeholder "O que precisa ser feito?"
-     ;; (Leitura): O valor do input vem do app-state
      :value (:input-text @app-state)
-     ;; (Escrita): O on-change atualiza o app-state
      :on-change #(swap! app-state assoc :input-text (-> % .-target .-value))}]
-   
+
    [:button
-    ;; (Ação): O on-click agora chama nossa lógica
-    {:on-click adicionar-todo-local}
-    "Adicionar (Local)"]])
+    {:on-click (fn []
+                 (create-todo {:title (:input-text @app-state)})
+                 (swap! app-state assoc :input-text ""))} ;; Limpa o input
+    "Adicionar"]])
 
 ;; A Lista (recebe uma lista de "todos" como argumento)
 (defn todo-list [] 
@@ -63,4 +100,5 @@
 (defn ^:export init []
   (println "Frontend 'Todo Estático' inicializado...")
   (let [root (rdom/create-root (js/document.getElementById "app"))]
-    (.render root (r/as-element [app]))))
+    (.render root (r/as-element [app])))
+    (get-todos))
